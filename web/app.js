@@ -39,7 +39,16 @@
   if (!$('search-form')) return;
   const sources = {ipindia: 'IP India', indiacode: 'India Code', tkdl: 'TKDL'};
   const officialHosts = new Set(['ipindia.gov.in', 'www.ipindia.gov.in', 'indiacode.gov.in', 'www.indiacode.gov.in', 'indiacode.nic.in', 'www.indiacode.nic.in', 'upload.indiacode.nic.in', 'tkdl.res.in', 'www.tkdl.res.in']);
-  const state = {demoEnabled: false, ready: false, pending: false, controller: null, sequence: 0, sourceOpener: null, healthPending: false, healthTimer: null};
+  const STARTUP_WINDOW_MS = 90000;
+  const HEALTH_PROBE_MS = 10000;
+  const RETRY_MS = 3000;
+  const CAPABILITY_RETRIES = 2;
+  const state = {
+    ready: false, pending: false, controller: null, sequence: 0, sourceOpener: null,
+    healthPhase: 'checking', healthPending: false, healthTimer: null, healthDeadline: null,
+    readinessCycle: 0, capabilityStatus: 'checking', capabilityPending: false,
+    capabilityTimer: null, demoVisible: false
+  };
   const formatNumber = new Intl.NumberFormat('en-IN');
   const node = (tag, className, text) => {
     const result = document.createElement(tag);
@@ -149,7 +158,11 @@
     $('results').replaceChildren(fragment);
     announce(`${data.hits.length} evidence passages found.`);
   }
-  function demoMode() { return state.demoEnabled && $('research-mode').value === 'answer'; }
+  function demoMode() { return $('research-mode').value === 'answer'; }
+  function selectMode(mode) {
+    $('research-mode').value = mode;
+    $('research-mode').dispatchEvent(new Event('change'));
+  }
   function addEvidenceAction(parent, selection) {
     const button = node('button', 'text-button evidence-action', tr('Inspect matching passages', 'मिलते-जुलते अंश देखें'));
     button.type = 'button';
@@ -158,8 +171,7 @@
       $('question').dispatchEvent(new Event('input'));
       $('domain-filter').value = selection.domain;
       $('source-filter').value = 'ipindia';
-      $('research-mode').value = 'search';
-      $('research-mode').dispatchEvent(new Event('change'));
+      selectMode('search');
       filterCount();
       runQuery(selection, {inspect: true});
     });
@@ -200,13 +212,30 @@
       fragment.append(article);
     });
     $('results').replaceChildren(fragment);
-    announce(`${data.claims?.length || 0} verified extracts. ${data.reason || ''}`);
+    const count = data.claims?.length || 0;
+    announce(tr(
+      `${count} verified ${count === 1 ? 'extract' : 'extracts'}.`,
+      `${count} सत्यापित अंश।`
+    ));
   }
   function updateSubmit() {
-    $('submit-button').disabled = !state.ready || state.pending;
-    $('consent-label').hidden = !demoMode();
+    const wantsAnswer = demoMode();
+    const answersEnabled = state.ready && state.capabilityStatus === 'enabled';
+    const status = state.capabilityStatus === 'checking'
+      ? tr('Checking AI availability…', 'एआई की उपलब्धता जाँची जा रही है…')
+      : state.capabilityStatus === 'disabled'
+        ? tr('AI extracts are disabled for this archive.', 'इस संग्रह के लिए एआई अंश बंद हैं।')
+        : tr('AI extracts are temporarily unavailable.', 'एआई अंश अस्थायी रूप से उपलब्ध नहीं हैं।');
+    $('demo-controls').hidden = !state.demoVisible;
+    $('demo-examples').hidden = !answersEnabled;
+    // Preserve an already selected AI mode, even when it cannot submit.
+    $('answer-mode-option').disabled = !answersEnabled && !wantsAnswer;
+    $('demo-status').textContent = state.demoVisible && !answersEnabled ? status : '';
+    $('use-evidence-search').hidden = !wantsAnswer || answersEnabled;
+    $('submit-button').disabled = !state.ready || state.pending || (wantsAnswer && !answersEnabled);
+    $('consent-label').hidden = !wantsAnswer;
     if (state.pending) $('submit-label').textContent = tr('Searching…', 'खोज जारी है…');
-    else $('submit-label').textContent = demoMode() ? tr('Ask AyurIP', 'AyurIP से पूछें') : tr('Find evidence', 'साक्ष्य खोजें');
+    else $('submit-label').textContent = wantsAnswer ? tr('Ask AyurIP', 'AyurIP से पूछें') : tr('Find evidence', 'साक्ष्य खोजें');
   }
   async function requestJson(url, options = {}, timeout = 15000, allowUnavailable = false) {
     const controller = new AbortController();
@@ -226,6 +255,10 @@
     if (!state.ready || state.pending) { announce('Evidence search is preparing or unavailable. Your research question has been kept.'); return; }
     const {query, source, domain, topK} = selection;
     const answerMode = !inspect && demoMode();
+    if (answerMode && state.capabilityStatus !== 'enabled') {
+      announce(tr('AI extracts are unavailable. You can switch to evidence search.', 'एआई अंश उपलब्ध नहीं हैं। आप साक्ष्य खोज चुन सकते हैं।'));
+      return;
+    }
     if (query.length < 2 || query.length > 500) {
       $('question').setCustomValidity('Enter a research question between 2 and 500 characters.');
       $('question').reportValidity();
@@ -282,7 +315,10 @@
       if (answerMode) {
         if (!data.status) Object.assign(data, {status: 'unavailable', reason: data.detail});
         renderAnswer(data, performance.now() - started, selection);
-        if (data.reason === 'answer_session_required') loadCapabilities();
+        if (data.reason === 'search_not_ready') checkHealth(true);
+        else if (['answer_session_required', 'answer_generation_unavailable', 'answer_dependency_unavailable'].includes(data.reason)) {
+          loadCapabilities();
+        }
       } else renderSearch(data, performance.now() - started);
     } catch (error) {
       if (sequence !== state.sequence || (error.name === 'AbortError' && !timedOut)) return;
@@ -291,7 +327,7 @@
       const block = message(rateLimited ? 'Please pause before trying again.' : timedOut ? 'The request took too long.' : 'We could not complete this request.', rateLimited ? 'The service is receiving too many requests. Wait a moment and try again.' : 'Your research question is still in the field. Check service status or try again shortly.', true);
       announce(rateLimited ? 'Too many requests. Please wait and try again.' : 'The request failed. Your research question has been preserved.');
       if (answerMode) addEvidenceAction(block, selection);
-      if (error.message === 'http_503') checkHealth();
+      if (timedOut || ['http_502', 'http_503', 'http_504'].includes(error.message)) checkHealth(true);
     } finally {
       window.clearTimeout(timer);
       if (sequence === state.sequence) {
@@ -315,42 +351,30 @@
       $('source-panel-title').focus();
       $('source-panel').scrollIntoView({block: 'nearest'});
       loadSources();
-      if (!state.ready) checkHealth();
     } else if (state.sourceOpener) state.sourceOpener.focus();
   }
   function renderSources(data) {
-    const rows = Array.isArray(data.sources) ? data.sources : [];
-    const total = rows.reduce((sum, item) => sum + (Number(item.searchable_document_count) || 0), 0);
-    const sourceList = document.createDocumentFragment();
-    const details = document.createDocumentFragment();
-    for (const id of Object.keys(sources)) {
-      const item = rows.find((value) => value.source_id === id);
-      const count = Number(item?.searchable_document_count) || 0;
-      const row = node('div', 'source-row');
-      const label = node('span', '', sources[id]);
-      if (id === 'tkdl') label.append(node('small', '', 'public pages'));
-      row.append(label, node('span', `source-count${count ? ' available' : ''}`, count ? `${formatNumber.format(count)} documents` : 'Not available'));
-      sourceList.append(row);
-      const entry = node('article', 'source-status-entry');
-      entry.append(node('h3', '', sources[id]));
-      const dl = node('dl');
-      addDefinition(dl, 'Searchable documents', formatNumber.format(count));
-      addDefinition(dl, 'Last capture', dateLabel(item?.last_successful_capture || item?.last_successful_sync));
-      addDefinition(dl, 'Last publication', dateLabel(item?.last_successful_publication));
-      addDefinition(dl, 'Source coverage', count ? 'Archived evidence available' : 'Not admitted to this release');
-      addDefinition(dl, 'Evidence role', id === 'tkdl' ? 'Institutional background' : 'Official archived evidence');
-      addDefinition(dl, 'Legal status', 'Unknown');
-      entry.append(dl);
-      details.append(entry);
-    }
-    $('source-list').replaceChildren(sourceList);
-    $('source-details').replaceChildren(details);
+    const item = Array.isArray(data.sources) ? data.sources.find((value) => value.source_id === 'ipindia') : undefined;
+    const count = Number(item?.searchable_document_count) || 0;
+    const row = node('div', 'source-row');
+    row.append(node('span', '', sources.ipindia), node('span', `source-count${count ? ' available' : ''}`, count ? `${formatNumber.format(count)} documents` : 'Not available'));
+    const entry = node('article', 'source-status-entry');
+    entry.append(node('h3', '', sources.ipindia));
+    const dl = node('dl');
+    addDefinition(dl, 'Searchable documents', formatNumber.format(count));
+    addDefinition(dl, 'Last capture', dateLabel(item?.last_successful_capture || item?.last_successful_sync));
+    addDefinition(dl, 'Last publication', dateLabel(item?.last_successful_publication));
+    addDefinition(dl, 'Source coverage', count ? 'Archived evidence available' : 'Not admitted to this release');
+    addDefinition(dl, 'Evidence role', 'Official archived evidence');
+    addDefinition(dl, 'Legal status', 'Unknown');
+    entry.append(dl);
+    $('source-list').replaceChildren(row);
+    $('source-details').replaceChildren(entry);
     if ($('archive-total')) {
-      const ipindia = rows.find((item) => item.source_id === 'ipindia');
-      $('archive-total').textContent = data.index_available ? formatNumber.format(Number(ipindia?.searchable_document_count) || 0) : '—';
+      $('archive-total').textContent = data.index_available ? formatNumber.format(count) : '—';
     }
-    $('coverage-note').textContent = data.index_available ? `${formatNumber.format(total)} archived documents. Each result includes its official source and capture details.` : 'The evidence collection is temporarily unavailable. Please check service status.';
-    $('source-summary').textContent = 'Explore archived IP India documents. India Code and TKDL are not included in this collection. The archive is not currently refreshing; legal status remains unknown.';
+    $('coverage-note').textContent = data.index_available ? `${formatNumber.format(count)} archived documents. Each result includes its official source and capture details.` : 'The evidence collection is temporarily unavailable. Please check service status.';
+    $('source-summary').textContent = 'Explore archived IP India documents. The archive is not currently refreshing; legal status remains unknown.';
     $('generation-line').textContent = data.active_generation_id ? `Collection identifier: ${data.active_generation_id}` : 'No active collection is available.';
   }
   async function loadSources() {
@@ -362,58 +386,146 @@
       $('source-list').querySelectorAll('.source-count').forEach((item) => { item.textContent = 'Status unavailable'; });
     }
   }
-  function showHealth(data) {
-    const wasReady = state.ready;
-    state.ready = data?.status === 'ok';
-    const preparing = ['not_started', 'initializing'].includes(data?.readiness?.state);
-    $('health-label').textContent = state.ready ? 'Evidence search available' : preparing ? 'Preparing evidence search…' : 'Service unavailable';
-    $('health-dot').className = `service-dot ${state.ready ? 'ready' : 'offline'}`;
-    $('service-message').textContent = state.ready ? 'Search the archive. Expand a passage and inspect its official source.' : preparing ? 'The service is validating the archive before accepting searches. Your question will stay in the field.' : 'Evidence search is temporarily unavailable. Your research question has been kept.';
-    $('service-notice').classList.toggle('unavailable', !state.ready);
-    $('retry-service').hidden = state.ready;
+  function renderHealth() {
+    const starting = state.healthPhase === 'starting';
+    const checking = state.healthPhase === 'checking';
+    const unavailable = state.healthPhase === 'unavailable';
+    const label = state.ready ? tr('Evidence search available', 'साक्ष्य खोज उपलब्ध है')
+      : checking ? tr('Checking archive…', 'संग्रह की जाँच जारी है…')
+      : starting ? tr('Starting the archive…', 'संग्रह शुरू हो रहा है…')
+      : tr('Service unavailable', 'सेवा उपलब्ध नहीं है');
+    $('health-label').textContent = label;
+    $('health-dot').className = `service-dot ${state.ready ? 'ready' : unavailable ? 'offline' : 'connecting'}`;
+    $('service-message').textContent = state.ready
+      ? tr('Search the archive. Expand a passage and inspect its official source.', 'संग्रह में खोजें। अंश खोलकर उसका आधिकारिक स्रोत देखें।')
+      : unavailable
+        ? tr('The archive is temporarily unavailable. Your question has been kept. Select Check again to retry.', 'संग्रह अस्थायी रूप से उपलब्ध नहीं है। आपका प्रश्न सुरक्षित है। दोबारा जाँचें चुनें।')
+        : tr('You can enter a question while the archive starts. The page will check again automatically.', 'संग्रह शुरू होने के दौरान प्रश्न लिखें। पृष्ठ अपने आप फिर जाँचेगा।');
+    $('service-notice').classList.toggle('unavailable', unavailable);
+    $('retry-service').hidden = !unavailable;
     updateSubmit();
-    if (state.ready && !wasReady) loadSources();
-    window.clearTimeout(state.healthTimer);
-    if (!state.ready) state.healthTimer = window.setTimeout(checkHealth, preparing ? 3000 : 15000);
   }
-  async function checkHealth() {
+
+  function setHealth(phase) {
+    if (state.healthPhase === phase) return;
+    const wasReady = state.ready;
+    state.healthPhase = phase;
+    state.ready = phase === 'ready';
+    if (!state.ready && wasReady) {
+      state.readinessCycle += 1;
+      state.capabilityStatus = 'checking';
+      window.clearTimeout(state.capabilityTimer);
+    }
+    renderHealth();
+    if (state.ready && !wasReady) {
+      loadSources();
+      loadCapabilities();
+    }
+  }
+
+  async function checkHealth(restart = false) {
     if (state.healthPending) return;
     state.healthPending = true;
+    window.clearTimeout(state.healthTimer);
+    if (restart || state.healthDeadline === null) {
+      state.healthDeadline = performance.now() + STARTUP_WINDOW_MS;
+    }
+    if (restart) setHealth('starting');
     $('retry-service').disabled = true;
+    const remaining = state.healthDeadline - performance.now();
     try {
-      const wasReady = state.ready;
-      showHealth(await requestJson('/health', {}, 10000, true));
-      if (state.ready && !wasReady) loadCapabilities();
-    } catch (_) { showHealth(null); }
-    finally { state.healthPending = false; $('retry-service').disabled = false; }
+      if (remaining <= 0) {
+        setHealth('unavailable');
+        return;
+      }
+      let data;
+      try { data = await requestJson('/health', {}, Math.min(HEALTH_PROBE_MS, remaining), true); }
+      catch (_) { /* A sleeping service may time out or return a non-JSON response. */ }
+      const delay = state.healthDeadline - performance.now();
+      if (data?.status === 'ok') setHealth('ready');
+      else if (data?.readiness?.state === 'failed' || delay <= 0) setHealth('unavailable');
+      else {
+        setHealth('starting');
+        state.healthTimer = window.setTimeout(checkHealth, Math.min(RETRY_MS, delay));
+      }
+    } finally {
+      state.healthPending = false;
+      $('retry-service').disabled = false;
+    }
   }
+
   $('search-form').addEventListener('submit', submit);
   $('question').addEventListener('input', () => { $('question').setCustomValidity(''); $('character-count').textContent = `${$('question').value.length} / 500`; });
   $('question').addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!state.pending) $('search-form').requestSubmit(); } });
   $('source-filter').addEventListener('change', filterCount);
   $('domain-filter').addEventListener('change', filterCount);
   $('reset-filters').addEventListener('click', () => { $('source-filter').value = ''; $('domain-filter').value = ''; $('top-k').value = '5'; filterCount(); });
-  $('suggestions').querySelectorAll('[data-query]').forEach((button) => button.addEventListener('click', () => { $('question').value = button.dataset.query; $('question').dispatchEvent(new Event('input')); $('search-form').requestSubmit(); }));
+  function fillQuestion(query) {
+    $('question').value = query;
+    $('question').dispatchEvent(new Event('input'));
+  }
+  $('suggestions').querySelectorAll('[data-query]').forEach((button) => button.addEventListener('click', () => {
+    selectMode('search');
+    fillQuestion(button.dataset.query);
+    $('search-form').requestSubmit();
+  }));
+  $('demo-examples').querySelectorAll('[data-demo-query]').forEach((button) => button.addEventListener('click', () => {
+    if (!state.ready || state.capabilityStatus !== 'enabled') return;
+    fillQuestion(button.dataset.demoQuery);
+    $('source-filter').value = 'ipindia';
+    $('domain-filter').value = '';
+    filterCount();
+    selectMode('answer');
+    $('question').focus();
+  }));
+  $('use-evidence-search').addEventListener('click', () => {
+    selectMode('search');
+    $('research-mode').focus();
+  });
   for (const id of ['status-toggle', 'source-detail-button']) $(id)?.addEventListener('click', () => toggleSources($('source-panel').hidden, $(id)));
-  languageButton?.addEventListener('click', updateSubmit);
+  languageButton?.addEventListener('click', renderHealth);
   $('close-sources').addEventListener('click', () => toggleSources(false));
   $('source-panel').addEventListener('keydown', (event) => { if (event.key === 'Escape') toggleSources(false); });
-  $('retry-service').addEventListener('click', () => { checkHealth(); loadSources(); });
+  $('retry-service').addEventListener('click', () => checkHealth(true));
   if ($('edit-search')) $('edit-search').addEventListener('click', () => {
     $('question').scrollIntoView({block: 'center'});
     $('question').focus({preventScroll: true});
   });
   $('research-mode').addEventListener('change', () => { $('demo-consent').checked = false; updateSubmit(); });
   $('demo-consent').addEventListener('change', () => $('demo-consent').setCustomValidity(''));
-  async function loadCapabilities() {
-    try {
-      const capabilities = await requestJson('/capabilities');
-      state.demoEnabled = capabilities.demo === true && capabilities.answer_generation_enabled === true;
-      $('hosted-embedding-notice').hidden = capabilities.hosted_query_embeddings !== true;
-      $('demo-controls').hidden = !state.demoEnabled;
-    } catch (_) {
-      state.demoEnabled = false;
-      $('demo-controls').hidden = true;
+  async function loadCapabilities(retry = 0) {
+    if (!state.ready || state.capabilityPending) return;
+    window.clearTimeout(state.capabilityTimer);
+    const cycle = state.readinessCycle;
+    state.capabilityPending = true;
+    state.capabilityStatus = 'checking';
+    updateSubmit();
+    let capabilities;
+    try { capabilities = await requestJson('/capabilities'); }
+    catch (_) { /* Retry metadata failures while evidence search stays usable. */ }
+    finally { state.capabilityPending = false; }
+    if (!state.ready) return;
+    if (cycle !== state.readinessCycle) {
+      loadCapabilities();
+      return;
+    }
+
+    if (capabilities) {
+      if (typeof capabilities.hosted_query_embeddings === 'boolean') {
+        $('hosted-embedding-notice').hidden = !capabilities.hosted_query_embeddings;
+      }
+      if (capabilities.demo === true) {
+        state.demoVisible = true;
+        if (capabilities.answer_generation_enabled === true) state.capabilityStatus = 'enabled';
+      } else if (capabilities.demo === false || capabilities.answer_generation_reason === 'three_source_not_certified'
+                 || capabilities.answer_generation_reason === 'answer_generation_disabled') {
+        state.capabilityStatus = 'disabled';
+      }
+    }
+    if (state.capabilityStatus === 'checking') {
+      if (retry < CAPABILITY_RETRIES) {
+        state.capabilityTimer = window.setTimeout(() => loadCapabilities(retry + 1), RETRY_MS);
+      } else state.capabilityStatus = 'unavailable';
     }
     updateSubmit();
   }

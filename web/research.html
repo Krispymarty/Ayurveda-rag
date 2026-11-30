@@ -16,7 +16,7 @@
     <a class="brand" href="/" aria-label="AyuSerach home" data-aria-en="AyuSerach home" data-aria-hi="AyuSerach मुख्य पृष्ठ"><img class="brand-logo" src="/assets/images/ayuserach-logo.png" width="2172" height="724" alt="AyuSerach"></a>
     <nav class="desktop-nav" aria-label="Main navigation" data-aria-en="Main navigation" data-aria-hi="मुख्य नेविगेशन">
       <a href="/#how-it-works" data-en="How it works" data-hi="यह कैसे काम करता है">How it works</a>
-      <a href="/#sources" data-en="Our sources" data-hi="हमारे स्रोत">Our sources</a>
+      <a href="/#sources" data-en="Our source" data-hi="हमारा स्रोत">Our source</a>
       <a href="/#about" data-en="About" data-hi="परिचय">About</a>
     </nav>
     <div class="nav-actions">
@@ -86,8 +86,17 @@
           <label for="research-mode" data-en="Response mode" data-hi="उत्तर का प्रकार">Response mode</label>
           <select id="research-mode">
             <option value="search" data-en="Evidence search" data-hi="साक्ष्य खोज">Evidence search</option>
-            <option value="answer" data-en="AI-selected verified extracts" data-hi="एआई द्वारा चुने गए सत्यापित अंश">AI-selected verified extracts</option>
+            <option value="answer" id="answer-mode-option" data-en="AI-selected verified extracts" data-hi="एआई द्वारा चुने गए सत्यापित अंश">AI-selected verified extracts</option>
           </select>
+          <p id="demo-status" role="status"></p>
+          <button type="button" class="text-button" id="use-evidence-search" hidden data-en="Switch to evidence search" data-hi="साक्ष्य खोज चुनें">Switch to evidence search</button>
+          <div id="demo-examples" hidden>
+            <div class="query-suggestions">
+              <span class="suggestion-label" data-en="Try an AI example:" data-hi="एआई का उदाहरण आज़माएँ:">Try an AI example:</span>
+              <button type="button" class="suggestion-chip" data-demo-query="What does the archived Patents Act say about traditional knowledge in section 3?" data-en="Traditional knowledge · English" data-hi="पारंपरिक ज्ञान · अंग्रेज़ी">Traditional knowledge · English</button>
+              <button type="button" class="suggestion-chip" data-demo-query="संग्रहीत पेटेंट अधिनियम की धारा 3(p) में पारंपरिक ज्ञान के बारे में क्या कहा गया है?" data-en="Traditional knowledge · Hindi" data-hi="पारंपरिक ज्ञान · हिन्दी">Traditional knowledge · Hindi</button>
+            </div>
+          </div>
           <label class="checkbox-label" id="consent-label" hidden>
             <input type="checkbox" id="demo-consent">
             <span data-en="My question is non-confidential. I agree to send it and archived passages to Groq, with Google Gemini as fallback." data-hi="मेरा प्रश्न गोपनीय नहीं है। मैं प्रश्न और संग्रहीत अंश Groq को, और आवश्यकता होने पर Google Gemini को भेजने की सहमति देता हूँ।">My question is non-confidential. I agree to send it and archived passages to Groq, with Google Gemini as fallback.</span>
@@ -107,7 +116,7 @@
 
         <div id="service-notice" class="service-notice">
           <span id="service-message" role="status">Checking archive readiness…</span>
-          <button type="button" class="text-button" id="retry-service" hidden>Check again</button>
+          <button type="button" class="text-button" id="retry-service" hidden data-en="Check again" data-hi="दोबारा जाँचें">Check again</button>
         </div>
         <div class="sr-only" id="announcement" role="status" aria-live="polite" aria-atomic="true"></div>
       </form>
@@ -135,8 +144,6 @@
     </section>
     <div class="mobile-source-links">
       <a href="https://ipindia.gov.in" target="_blank" rel="noopener noreferrer" data-en="Open IP India ↗" data-hi="IP India खोलें ↗">Open IP India ↗</a>
-      <a href="https://tkdl.res.in/tkdl/langdefault/common/Home.asp?GL=Eng" target="_blank" rel="noopener noreferrer" data-en="Open TKDL ↗" data-hi="TKDL खोलें ↗">Open TKDL ↗</a>
-      <a href="https://www.indiacode.nic.in/indiacode/home.jsp" target="_blank" rel="noopener noreferrer" data-en="Open India Code ↗" data-hi="India Code खोलें ↗">Open India Code ↗</a>
     </div>
 
     <div class="workspace-bottom" data-en="AyuSerach · AyurIP archive · Legal status remains unknown" data-hi="AyuSerach · AyurIP संग्रह · कानूनी स्थिति अज्ञात है">AyuSerach · AyurIP archive · Legal status remains unknown</div>

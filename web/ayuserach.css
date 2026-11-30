@@ -44,8 +44,8 @@ h1,h2,h3,p,figure{margin:0}
 .evidence-panel{min-width:0}
 .evidence-panel h2,.path-panel h2{font-family:var(--serif);font-size:26px;font-weight:700;letter-spacing:-.035em;line-height:1.2}
 .evidence-panel h2::after,.path-panel h2::after{content:"";display:block;width:45px;height:3px;margin-top:13px;background:var(--gold)}
-.source-cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:17px}
-.source-card{display:grid;grid-template-columns:35px minmax(0,1fr);align-content:start;gap:14px;min-height:218px;padding:22px 18px;background:var(--cream);border:1px solid #e9e2d7;border-radius:12px}
+.source-cards{margin-top:17px}
+.source-card{display:grid;grid-template-columns:35px minmax(0,1fr);align-content:start;gap:14px;padding:22px 18px;background:var(--cream);border:1px solid #e9e2d7;border-radius:12px}
 .source-card>img{width:34px;height:34px}
 .source-card h3{font-family:var(--serif);font-size:23px;line-height:1.1}
 .source-card p{margin-top:10px;color:#444a43;font-size:12px;line-height:1.5}
@@ -135,8 +135,6 @@ input.research-input{min-height:50px}
 @media(max-width:490px){
   .container{width:min(100% - 28px,600px)}
   .hero h1{font-size:42px}
-  .source-cards{grid-template-columns:1fr}
-  .source-card{min-height:0}
   .path-steps{grid-template-columns:1fr;gap:18px}
   .path-steps li{display:grid;grid-template-columns:32px 1fr;column-gap:10px}
   .path-number{grid-row:span 2}
