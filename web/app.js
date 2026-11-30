@@ -181,9 +181,12 @@
     const unavailable = data.status === 'unavailable';
     const titles = {personal_legal_or_medical_advice: 'Research or personal advice?', current_legal_status_unverified: 'Current legal status is not established'};
     $('results-title').textContent = data.status === 'answered' ? tr('Verified research extracts', 'सत्यापित शोध अंश') : unavailable ? 'AI service temporarily unavailable' : titles[data.reason] || 'No supporting extract selected';
-    $('results-meta').textContent = `IP India demo · ${Math.round(elapsed)} ms · ${data.provider?.model || 'No model call'}`;
+    $('results-meta').textContent = `IP India archive · ${Math.round(elapsed)} ms · ${data.provider?.model || 'No model call'}`;
     const fragment = document.createDocumentFragment();
-    if (data.notice) fragment.append(node('p', 'result-notice', data.notice));
+    if (data.notice) {
+      const notice = String(data.notice).replace(/^Classroom research demo:/, 'Reminder:');
+      fragment.append(node('p', 'result-notice', notice));
+    }
     if (!data.claims?.length) {
       const reasons = {
         personal_legal_or_medical_advice: 'The request-policy check classified this question as personal legal or medical advice. If you meant archived research, ask what a named section or rule says.',
@@ -396,8 +399,9 @@
       : tr('Service unavailable', 'सेवा उपलब्ध नहीं है');
     $('health-label').textContent = label;
     $('health-dot').className = `service-dot ${state.ready ? 'ready' : unavailable ? 'offline' : 'connecting'}`;
+    $('service-notice').hidden = state.ready;
     $('service-message').textContent = state.ready
-      ? tr('Search the archive. Expand a passage and inspect its official source.', 'संग्रह में खोजें। अंश खोलकर उसका आधिकारिक स्रोत देखें।')
+      ? ''
       : unavailable
         ? tr('The archive is temporarily unavailable. Your question has been kept. Select Check again to retry.', 'संग्रह अस्थायी रूप से उपलब्ध नहीं है। आपका प्रश्न सुरक्षित है। दोबारा जाँचें चुनें।')
         : tr('You can enter a question while the archive starts. The page will check again automatically.', 'संग्रह शुरू होने के दौरान प्रश्न लिखें। पृष्ठ अपने आप फिर जाँचेगा।');

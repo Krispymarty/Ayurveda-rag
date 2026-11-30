@@ -12,6 +12,10 @@ URL = "http://ayurip-ui.test"
 ENGLISH = "What does the archived Patents Act say about traditional knowledge in section 3?"
 HINDI = "संग्रहीत पेटेंट अधिनियम की धारा 3(p) में पारंपरिक ज्ञान के बारे में क्या कहा गया है?"
 CAPABILITIES = {"demo": True, "answer_generation_enabled": True, "hosted_query_embeddings": True}
+ARCHIVE_NOTICE = (
+    "IP India archives only; not certified legal advice. Archived extracts only. Legal status is unknown; "
+    "quotations do not establish current law or personal legal or medical advice."
+)
 HIT = {
     "title": "Synthetic archived provision",
     "text": '<img src=x onerror="window.fixtureInjection=true"> Synthetic text only.',
@@ -110,10 +114,12 @@ class PublicUIBrowserTests(unittest.TestCase):
             if self.answer == "expired":
                 return route.fulfill(status=403, json={
                     "status": "unavailable", "reason": "answer_session_required", "claims": [],
+                    "notice": f"Classroom research demo: {ARCHIVE_NOTICE}",
                 })
             return route.fulfill(json={
                 "status": "answered", "claims": [{"text": "Synthetic archival quotation.", "citations": [HIT]}],
                 "provider": {"model": "synthetic-model"},
+                "notice": f"Classroom research demo: {ARCHIVE_NOTICE}",
             })
         if path in {"/", "/research"}:
             file = ROOT / ("index.html" if path == "/" else "research.html")
@@ -224,6 +230,7 @@ class PublicUIBrowserTests(unittest.TestCase):
                 page.locator("#demo-consent").check()
                 page.locator("#submit-button").click()
                 expect(page.locator(".evidence-quote")).to_have_text("Synthetic archival quotation.")
+                expect(page.locator(".result-notice")).to_have_text(f"Reminder: {ARCHIVE_NOTICE}")
                 self.assertEqual(self.payloads[-1]["question"], question)
                 self.assertTrue(self.payloads[-1]["acknowledged_nonconfidential"])
                 self.assertTrue(self.payloads[-1]["acknowledged_external_processing"])
@@ -234,6 +241,7 @@ class PublicUIBrowserTests(unittest.TestCase):
         self.answer = "expired"
         page.locator("#submit-button").click()
         expect(page.get_by_text("The AI browser session expired.", exact=False)).to_be_visible()
+        expect(page.locator(".result-notice")).to_have_text(f"Reminder: {ARCHIVE_NOTICE}")
         expect(page.locator("#submit-button")).to_be_enabled()
         self.assertEqual(self.requests.count("/capabilities"), 2)
         self.assertEqual(self.requests.count("/answer"), 3)
@@ -264,6 +272,8 @@ class PublicUIBrowserTests(unittest.TestCase):
         self.open_research()
         expect(page.locator("#submit-button")).to_be_enabled()
         expect(page.locator("#demo-controls")).to_be_hidden()
+        expect(page.locator("#service-notice")).to_be_hidden()
+        expect(page.locator(".form-foot p")).to_have_count(0)
         expect(page.locator("#coverage-note")).to_contain_text("2 archived documents.")
         page.locator("#question").fill("Synthetic research question")
         page.locator("#submit-button").click()
